@@ -22,7 +22,7 @@ This skill produces C source that is consistent, readable, and easy to maintain.
 - **Returns:** guard-clause early returns by default; a single return at the end when it removes duplication or pairs with `goto cleanup` - never dogmatic.
 - **Headers:** include guard + an `extern "C"` C++ linkage guard around the declarations.
 - **Library configuration:** a library checks its user's `lib_config.h` in its own header, right after including it, under a `Configuration checks` banner. Never in the configuration file, which the user owns and no update ever replaces. See [Checking a library's configuration](#checking-a-librarys-configuration).
-- **Files:** a header block with `@file`/`@brief` (optionally `@version`) and a copyright/license notice referencing `LICENSE.md` in the project root. For a new project, ask the user for the copyright holder and license before writing.
+- **Files:** a header block with `@file`/`@brief` (no `@version`) and a copyright/license notice referencing `LICENSE.md` in the project root. For a new project, ask the user for the copyright holder and license before writing.
 - **Formatting:** a ready-to-use `.clang-format` ships with this skill - copy it to the project root to auto-apply the mechanical rules.
 - **Standard:** target C11 unless the user says otherwise. Use `<stdbool.h>`, `<stdint.h>`, `size_t`, and other standard facilities.
 - **MISRA:** on projects that declare conformance, [MISRA C:2012](#misra-c2012) applies on top of everything above, and **wins wherever it disagrees** with a rule here. The two that change the code's shape most: one `return` per function (`Rule 15.5`) and explicitly boolean conditions (`Rule 14.4`, so `if (p != NULL)` not `if (p)`). Every Required rule you break needs a recorded justification (by default a comment block in the suppressions file) and a marker at the site.
@@ -746,13 +746,12 @@ This is the same "explain why, not what" rule applied step by step: a handful of
 
 ### Doxygen for functions and files
 
-Every file - `.c` and `.h` alike - opens with a header block carrying the file's `@brief` and a copyright/license notice. A `@version` line is optional; include it when the project tracks file or module versions:
+Every file - `.c` and `.h` alike - opens with a header block carrying the file's `@brief` and a copyright/license notice. Leave `@version` out: a number repeated in every file goes stale in some of them. A library writes its version once, in its manifest (`version:` in `libnima.yml`), and its code reads it from the one header made from that, `<lib>_version.h`, which the library's own header includes:
 
 ```c
 /**
  * @file shapes.c
  * @brief Geometric shape creation and area calculation.
- * @version 1.0.0
  *
  * @copyright (c) 2026 <COPYRIGHT HOLDER>
  *            SPDX-License-Identifier: MIT
