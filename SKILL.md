@@ -335,6 +335,32 @@ The configuration file still says each option's valid range beside its
 `#define`, for the person editing it. That comment is the documentation; the
 check in the header is what enforces it.
 
+### A bus clocked by an interrupt: no mode at all
+
+The two settings in the next section are for a bus the CPU or the DMA can clock.
+Where an interrupt of the library's own has to clock it, as ow does for 1-Wire
+with a timer, every transfer is a job already, and the call that waits only
+waits for it. So there is one engine, no `<LIB>_MODE`, no `<LIB>_TRANSFER` and no
+configuration file, and the waiting calls and the `_nb` ones are always both
+there. A library on top of such a bus, as ds18b20 is on ow, has none either. The
+names are the same as everywhere: the plain call waits, `_nb` starts,
+`<lib>_process()` asks and `<lib>_wait()` returns the result.
+
+- The user hands the interrupt on with one call, `<lib>_irq(&handle)`, so the
+  library takes no HAL callback for itself.
+- A job never ends in the middle of a pulse or a slot. Ending it there leaves the
+  line driven, and the next call finds the bus busy. ow had that fault, and only
+  the real sensor showed it.
+- Several devices share the handle here, so a `_nb` call refused with
+  `<LIB>_ERR_BUSY` is ordinary, and the job that `<lib>_process()` then tells of
+  is another device's. The README's state machine looks at that one return value
+  and tries again. With `start; wait` alone it takes a buffer nobody filled for
+  an answer.
+- A time that must be exact is made with interrupts off for that pulse alone, and
+  the README says for how many microseconds.
+- Test it on the board with another interrupt above it that takes a measured time,
+  and write down up to what load it holds.
+
 ### A driver for a bus peripheral: one shape for every library
 
 Every library that moves data over SPI, I2C, a UART or any other bus takes the
