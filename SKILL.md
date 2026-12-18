@@ -343,8 +343,8 @@ with a timer, every transfer is a job already, and the call that waits only
 waits for it. So there is one engine, no `<LIB>_MODE`, no `<LIB>_TRANSFER` and no
 configuration file, and the waiting calls and the `_nb` ones are always both
 there. A library on top of such a bus, as ds18b20 is on ow, has none either. The
-names are the same as everywhere: the plain call waits, `_nb` starts,
-`<lib>_process()` asks and `<lib>_wait()` returns the result.
+names are the same as everywhere: the plain call waits, `_nb` starts, and
+`<lib>_process()` says `<LIB>_ERR_BUSY` while the job runs, then how it ended.
 
 - The user hands the interrupt on with one call, `<lib>_irq(&handle)`, so the
   library takes no HAL callback for itself.
@@ -354,8 +354,8 @@ names are the same as everywhere: the plain call waits, `_nb` starts,
 - Several devices share the handle here, so a `_nb` call refused with
   `<LIB>_ERR_BUSY` is ordinary, and the job that `<lib>_process()` then tells of
   is another device's. The README's state machine looks at that one return value
-  and tries again. With `start; wait` alone it takes a buffer nobody filled for
-  an answer.
+  and tries again. Code that skips it takes a buffer nobody filled for an
+  answer.
 - A time that must be exact is made with interrupts off for that pulse alone, and
   the README says for how many microseconds.
 - Test it on the board with another interrupt above it that takes a measured time,
@@ -374,7 +374,7 @@ are the models to copy.
    `<LIB>_MODE_NON_BLOCKING` (2). Blocking, the plain calls, `<lib>_read()`,
    `<lib>_write()` and every erase, return once done. Non-blocking, each also
    has a `_nb` form that starts it as a job and returns at once, and
-   `<lib>_process()` and `<lib>_wait()` exist.
+   `<lib>_process()` exists.
 2. `<LIB>_TRANSFER`: `<LIB>_TRANSFER_POLLING` (1) or `<LIB>_TRANSFER_DMA`
    (2). Either mode works with either transfer.
 
@@ -432,45 +432,60 @@ The plain name is the call that waits, because it is what simple code wants
 and what the HAL and every older version did: `HAL_I2C_Mem_Write()` waits too.
 It exists in both modes, so a port or simple code builds either way.
 Non-blocking it is one line, `return <lib>_wait_started(handle,
-<lib>_read_nb(...));`, and
-the private `<lib>_wait_started()` calls `<lib>_wait()` only when the `_nb`
-call returned `<LIB>_ERR_NONE`. A call refused with `<LIB>_ERR_BUSY` started
-nothing, and waiting would finish the job that was already running and report
-its result as this call's. Without that pair, `start; use the data` compiles,
+<lib>_read_nb(...));`, and the private `<lib>_wait_started()` calls
+`<lib>_process()` until it no longer says `<LIB>_ERR_BUSY`, but only when the
+`_nb` call returned `<LIB>_ERR_NONE`. A call refused with `<LIB>_ERR_BUSY`
+started nothing, and waiting would finish the job that was already running and
+report its result as this call's. Between its questions it calls
+`osal_pause()` while the chip or the DMA has the job, so with an RTOS the other
+threads run and without one the next step comes at once, and `osal_yield()`
+between the pieces of a read by polling, which a pause would only slow down. Without that pair, `start; use the data` compiles,
 returns `<LIB>_ERR_NONE` and reads a buffer that is not filled yet, a bug with
 no symptom but wrong data. A port to another library, such as littlefs, calls
 the ones that wait, and its test fake has only those, so a port that used a
 `_nb` call would not link. In the header and the `.c` the calls that wait come
-first, then the `_nb` ones, then `process()` and `wait()`.
+first, then the `_nb` ones, then `process()`.
 
-**Two calls follow a job, with the same names everywhere:**
+**One call follows a job, with the same name everywhere:**
+`<lib>_err_t <lib>_process(<lib>_t *handle)` moves the job one step and returns
+at once: it reads the next piece by polling, or asks the chip or the HAL once
+whether the piece under way is done and starts the next. It never sleeps. It
+returns `<LIB>_ERR_BUSY` while the job runs, then how the job ended, and asked
+again it says the same until the next job starts. A state machine reads one
+value:
 
-- `bool <lib>_process(<lib>_t *handle)` moves the job one step and returns
-  at once: it reads the next piece by polling, or asks the chip or the HAL
-  once whether the piece under way is done and starts the next. It never
-  sleeps. `true` while the job runs.
-- `<lib>_err_t <lib>_wait(<lib>_t *handle)` loops on `process()` and returns
-  the job's result. With an RTOS it sleeps `osal_delay_ms(1)` between steps
-  while the chip or the DMA has the job, so other threads run. Without one it
-  never sleeps: nothing else could run meanwhile, so a sleep would only make
-  the job end later. It never sleeps between the pieces of a read by polling
-  either, which would only slow it down.
+```c
+case STATE_SAVING:
+    err = ee24_process(&eeprom);
+
+    if (err != EE24_ERR_BUSY)
+    {
+        state = (err == EE24_ERR_NONE) ? STATE_IDLE : STATE_FAILED;
+    }
+    break;
+```
+
+**There is no `<lib>_wait()`**, decided on 2026-12-18 for every library. It was
+a public loop on `process()`, which is what the plain call already is, and with
+`process()` returning only `bool` a state machine had to ask twice, once whether
+the job ran and once how it ended. Simple code after a `_nb` call writes the
+same loop in four lines, and the README shows them.
 
 **The name is `process()`**, the word an embedded developer knows from a super
 loop, as in ST's `MX_LWIP_Process()` and `USBH_Process()`: called once per
 pass to move the work on. The read, write or erase call puts the first
 transfer on the bus itself; `process()` moves the job one step and says
-whether it still runs. Not `is_running()`, which reads as a question with no
+how it goes. Not `is_running()`, which reads as a question with no
 side effect while the call starts the next page; not `is_busy()`, which reads
 as the chip's own busy bit or as `<LIB>_ERR_BUSY`; not `step()`, which reads
 as if the job only starts there; not `poll()`, which reads as the polling
-transfer mode. A job moves only when `process()` or `wait()` asks, so the
+transfer mode. A job moves only when `process()` asks, so the
 README says so with a number: a state machine that comes back every 10 ms
 sends one page every 10 ms.
 
-**The sleep in `wait()` is guarded by `#if (OSAL_RTOS != OSAL_RTOS_NONE)`.**
-Bare metal, the wait is a busy loop either way, `HAL_Delay()` included, so the
-sleep only adds up to a millisecond between the chip finishing a page and the
+**The plain call sleeps through `osal_pause()`, which sleeps only with an
+RTOS.** Bare metal, the wait is a busy loop either way, `HAL_Delay()` included,
+so a sleep would only add up to a millisecond between the chip finishing a page and the
 next one going out. Sleeps at init, the chip's power up time and the like,
 stay in every build: they are the chip's own time, not a question asked too
 soon. The tests need a build with no RTOS, by polling and by DMA, where the
@@ -478,11 +493,10 @@ fake HAL moves the clock on a microsecond for each question, as a real CPU
 spends it, and a test that counts the sleeps: none without an RTOS, some with
 one.
 
-A `_nb` call refused at once stores its result too, so `start; wait` reports
+A `_nb` call refused at once stores its result too, so `process()` reports
 it. Any other call on the handle during a job returns
 `<LIB>_ERR_BUSY` with no traffic. The mutex is held from the call that starts
-a job until it ends, so `process()` and `wait()` come from the thread that
-started it. The handle carries the job: `job_state`, `job_result`,
+a job until it ends, so `process()` comes from the thread that started it. The handle carries the job: `job_state`, `job_result`,
 `job_data`, `job_len`, `job_done`, `job_address`, `job_step`, `job_start`,
 `job_timeout`, and whatever else the device needs.
 
@@ -516,7 +530,9 @@ more for any setting that changes which code runs, such as a piece size big
 enough to show a time scaled by size. The fake HAL ends a DMA transfer once
 the test clock passes its end, a `tearDown()` checks that no chip is left
 selected, no DMA left running and no mutex left held, and a test follows a job
-by hand with `process()` as well as with `wait()`. The helpers the tests read
+by hand with `process()`. Where a test only needs the job over, a
+`finish_job()` helper in the test loops on `process()` with `osal_pause()`, as
+simple code would. The helpers the tests read
 and write through use the calls that wait, as a user would, and three tests
 pin those down: they return with the job ended and the mutex free, a refused
 one leaves a running `_nb` job alone, and one refused at once says why. A test
@@ -524,6 +540,44 @@ of what only a job does sits in `#if USES_JOBS`, and a `job_running()` helper
 that answers false without jobs lets the rest run in every build. One CMake
 function, `<lib>_suite(name settings...)`, makes each build from its `-D`
 settings.
+
+### A sensor read a step at a time: one call
+
+A sensor, as dht, max31865, ds18b20 and hx711 are, has a read and nothing else
+to run as a job, so it needs no `process()` either. It has two calls:
+
+- `<lib>_read(&handle)` waits for the read and returns how it went, with the
+  values in the handle. It is `<lib>_read_nb()` in a loop with `osal_pause()`
+  between, so with an RTOS the other threads run.
+- `<lib>_read_nb(&handle)`, called on every pass of the main loop or a state
+  machine. The first call starts a read, the next ones move it on and return
+  `<LIB>_ERR_BUSY`, and the call that ends it returns `<LIB>_ERR_NONE` with
+  new values in the handle, or the error. The call after that starts the next
+  read.
+
+```c
+err = dht_read_nb(&sensor);
+
+if (err == DHT_ERR_NONE)
+{
+    show(sensor.temperature);
+}
+```
+
+The steps themselves are a private `<lib>_step()`, the old `process()` body,
+which `read_nb()` calls. A plain call made while a `read_nb()` read is under
+way ends that read and returns its result, rather than starting a second one.
+
+ds18b20 differs, because one handle there serves several sensors and threads
+may share it. Its calls are `ds18b20_measure()` and `ds18b20_measure_nb()`, and
+the plain one is a loop of its own that holds the mutex from start to end, so
+another thread waits its turn. Called while a `ds18b20_measure_nb()`
+measurement is under way, it returns `DS18B20_ERR_BUSY` and leaves that one
+alone: the measurement belongs to the code that started it, and ending it from
+elsewhere would take its result away.
+
+Decided on 2026-12-18 with the bus rule above: one function for a sensor, and
+`process()` returning the result for a bus.
 
 ## Naming
 
