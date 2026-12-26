@@ -590,7 +590,8 @@ Decided on 2026-12-18 with the bus rule above: one function for a sensor, and
 | Enum value | `UPPER_SNAKE_CASE`, `<FILE>_` prefixed | `EXAMPLE_OK`, `EXAMPLE_EMPTY` |
 | Typedef'd type | `snake_case_t` | `point_t`, `shape_t` |
 | Struct/enum/union tag | `snake_case` (when not typedef'd) | `struct list_node` |
-| User-overridable callback (weak default) | `_cb` suffix | `os_tickless_pre_sleep_cb` |
+| Callback the user writes, over a weak default or with none | `_cb` suffix | `os_tickless_pre_sleep_cb`, `keypad_beep_cb` |
+| Function that has to be called from an interrupt | `_irq` suffix, not `_cb` | `ow_irq`, `nmea_irq`, `mbm_irq` |
 | Arch/port-layer function (incl. its callbacks) | `os_arch_` prefix | `os_arch_spinlock_acquire`, `os_arch_core_id_get_cb` |
 | Storage a DEFINE macro declares for you | `<name>_<kind>_buf` | `worker_stack_buf`, `sensor_q_queue_buf`, `cmd_msg_buf` |
 
