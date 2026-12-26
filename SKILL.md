@@ -609,6 +609,7 @@ Decided on 2026-12-18 with the bus rule above: one function for a sensor, and
 | File-scope function/type/global | `<file>_` prefix (see below) | `example_push`, `example_t` |
 | Macro / compile-time constant | `UPPER_SNAKE_CASE`, `<FILE>_` prefixed | `EXAMPLE_MAX_SIZE` |
 | Enum value | `UPPER_SNAKE_CASE`, `<FILE>_` prefixed | `EXAMPLE_OK`, `EXAMPLE_EMPTY` |
+| Command byte of a chip | `<FILE>_CMD_` prefixed, not `_COMMAND_` | `SPIF_CMD_FAST_READ`, `RC522_CMD_RESET` |
 | Typedef'd type | `snake_case_t` | `point_t`, `shape_t` |
 | Struct/enum/union tag | `snake_case` (when not typedef'd) | `struct list_node` |
 | Callback the user writes, over a weak default or with none | `_cb` suffix | `os_tickless_pre_sleep_cb`, `keypad_beep_cb` |
