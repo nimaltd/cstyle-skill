@@ -361,6 +361,21 @@ names are the same as everywhere: the plain call waits, `_nb` starts, and
 - Test it on the board with another interrupt above it that takes a measured time,
   and write down up to what load it holds.
 
+### Nothing goes in SysTick
+
+SysTick is the clock of the HAL, and of the RTOS if there is one, and what is put
+in it holds both up. No library asks for a call from `SysTick_Handler()`,
+`HAL_IncTick()` or an RTOS tick hook: not in its code, nor its comments, nor the
+examples of its README.
+
+What has to look at something now and then does it in the call the user makes, as
+`keypad_read()` does, or in the main loop, as `pb_scan()`. For a loop that may be
+busy for long, the README shows the interrupt of a timer the user chooses.
+Reading the time is fine: `HAL_GetTick()`, and `SysTick->VAL` for a wait of some
+microseconds.
+
+Decided on 2026-12-26. The README of push-button had put `pb_scan()` there.
+
 ### A driver for a bus peripheral: one shape for every library
 
 Every library that moves data over SPI, I2C, a UART or any other bus takes the
