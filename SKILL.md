@@ -541,6 +541,12 @@ that answers false without jobs lets the rest run in every build. One CMake
 function, `<lib>_suite(name settings...)`, makes each build from its `-D`
 settings.
 
+**Compile it once against ST's own HAL before a push**, for an old family, a new
+one and one with a cache: STM32F0, H5 and H7. A stub has only what its author knew
+of. `__HAL_UART_FLUSH_DRREGISTER` is in every family's header, but on an STM32F030
+it names a request that chip does not have, and modbus-master 2.0.0 did not compile
+there while every test and every cross compile passed.
+
 ### A sensor read a step at a time: one call
 
 A sensor, as dht, max31865, ds18b20 and hx711 are, has a read and nothing else
@@ -967,6 +973,39 @@ typedef struct
 
 } example_t;
 ```
+
+### A handle has its members in groups
+
+A handle that holds everything side by side hides the three values a user wants
+among the twenty the library works with. So a handle has nothing but groups, each
+a struct of its own, and only those it needs:
+
+| Member | What is in it | Type |
+|---|---|---|
+| `data` | What the user reads, `result` too: how the last read or job ended | `<lib>_data_t` |
+| `cal` | A calibration, for the user to keep in flash and to put back | `<lib>_cal_t` |
+| `info` | What is known of the chip: its size, its page, its maker | `<lib>_info_t` |
+| `priv` | All the rest: pins, peripherals, the mutex, steps, times, buffers | `<lib>_priv_t` |
+
+```c
+typedef struct
+{
+    hx711_data_t data; /**< What the last read brought, for you to read.      */
+    hx711_cal_t  cal;  /**< The calibration, for you to keep and to put back. */
+    hx711_priv_t priv; /**< The library's own.                                */
+
+} hx711_t;
+```
+
+- `scale.data.weight` then says by itself that it is there to be read, and
+  `scale.priv.` that it is not. The comment above the private struct says it too:
+  "What the library keeps for itself. Not yours to read or to change."
+- A library with nothing to read still has its members in `priv`, as spif's bus or
+  a mutex. Then a value for the user can come later and break nobody.
+- A group is never a pointer, so it costs nothing: `handle->priv.step` compiles to
+  the same instruction as `handle->step`.
+- A group with one large part of its own, such as the satellites of nmea, gets a
+  name that says what it is, `sky`. More than four groups are too many.
 
 ## Error handling
 
