@@ -308,6 +308,17 @@ leaves the size at its default without a word. An option added in any later
 release must be defaulted, or the update breaks every existing build. Add it to
 the shipped configuration file too, so new installs see it and can change it.
 
+**One of a kind goes in the configuration file whole.** A thing a project has only
+one of, a LoRa radio, a modem, a keypad, has everything about it there: its pins,
+the handle of its bus and the size of its memory. Half there and half in the
+arguments of `<lib>_init()` leaves two places to look at. The file has
+`#define LORA_SPI hspi1`, the private header has `extern SPI_HandleTypeDef LORA_SPI;`,
+as CubeMX's `main.h` does not name the handle, and `<lib>_init()` takes only what
+is no wiring, such as the number of a node. Memory a DMA writes into is a
+`static` array of its own and no member of the handle, so that a linker script
+can move it alone. A device a project may have several of gets its bus and pins
+in `<lib>_init()`, and a handle.
+
 **Named choices start at 1, never 0.** An option picked from a list of names,
 `#define LIB_RTOS LIB_RTOS_THREADX`, is checked against those names. A misspelt
 one, `LIB_RTOS_FREERTOS` when no such name exists, also counts as `0` inside
