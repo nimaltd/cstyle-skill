@@ -231,7 +231,7 @@ When the tests have to cover more than one setting, such as each RTOS a library
 supports, sharing one file is not enough and renaming is not wanted. Then a test
 build can switch the shipped file off without touching it: define its include
 guard on the command line, which makes the include expand to nothing, and give
-the options with `-D` instead. ee24 builds its suite four times this way:
+the options with `-D` instead. ee24 builds its suite this way for each setting:
 
 ```cmake
 target_compile_definitions(test_ee24_${name} PRIVATE
@@ -346,15 +346,15 @@ The configuration file still says each option's valid range beside its
 `#define`, for the person editing it. That comment is the documentation; the
 check in the header is what enforces it.
 
-### A bus clocked by an interrupt: no mode at all
+### A bus clocked by an interrupt: no setting at all
 
-The two settings in the next section are for a bus the CPU or the DMA can clock.
+The setting in the next section is for a bus the CPU or the DMA can clock.
 Where an interrupt of the library's own has to clock it, as ow does for 1-Wire
 with a timer, every transfer is a job already, and the call that waits only
-waits for it. So there is one engine, no `<LIB>_MODE`, no `<LIB>_TRANSFER` and no
-configuration file, and the waiting calls and the `_nb` ones are always both
-there. A library on top of such a bus, as ds18b20 is on ow, has none either. The
-names are the same as everywhere: the plain call waits, `_nb` starts, and
+waits for it. So there is one engine, no `<LIB>_TRANSFER` and no configuration
+file, and the waiting calls and the `_nb` ones are both there, as everywhere.
+A library on top of such a bus, as ds18b20 is on ow, has none either. The names
+are the same too: the plain call waits, `_nb` starts, and
 `<lib>_process()` says `<LIB>_ERR_BUSY` while the job runs, then how it ended.
 
 - The user hands the interrupt on with one call, `<lib>_irq(&handle)`, so the
@@ -394,24 +394,25 @@ same shape, so an application drives all of them the same way from one state
 machine or from seq, and a reader who knows one knows them all. spif and ee24
 are the models to copy.
 
-**Two settings, first in the configuration file, in this order:**
+**Both kinds of call, always.** The plain calls, `<lib>_read()`, `<lib>_write()`
+and every erase, return once done. Each has a `_nb` form that starts it as a job
+and returns at once, and `<lib>_process()` moves the job on. No setting switches
+either off, and the handle always has its job fields.
 
-1. `<LIB>_MODE`: `<LIB>_MODE_BLOCKING` (1, the default and what ships) or
-   `<LIB>_MODE_NON_BLOCKING` (2). Blocking, the plain calls, `<lib>_read()`,
-   `<lib>_write()` and every erase, return once done. Non-blocking, each also
-   has a `_nb` form that starts it as a job and returns at once, and
-   `<lib>_process()` exists.
-2. `<LIB>_TRANSFER`: `<LIB>_TRANSFER_POLLING` (1) or `<LIB>_TRANSFER_DMA`
-   (2). Either mode works with either transfer.
+**No `<LIB>_MODE`**, taken out on 2026-12-28. spif and ee24 had one, to leave out
+the jobs, and it was one more thing to read, to set and to test, for almost
+nothing: the linker already drops the calls nobody makes. On a Cortex-M4 a
+program that only waits grew by about 100 bytes of flash without it, and the
+handle by 20 bytes on ee24 and 28 on spif. The tests went from ten builds to six,
+and from nine to five.
 
-Named choices start at 1, above. `<LIB>_MODE` is defaulted in the header to
-blocking, so a configuration file from before it still builds. Only the code
-for the chosen settings is compiled in, and **the handle's job fields are
-inside `#if (<LIB>_MODE == <LIB>_MODE_NON_BLOCKING)`**, so a blocking handle
-carries none: ee24's `ee24_t` is 24 bytes blocking and 48 non-blocking, spif's
-32 and 64, where one shape for both was 60 and 68.
+**One setting, first in the configuration file:** `<LIB>_TRANSFER`, which is
+`<LIB>_TRANSFER_POLLING` (1) or `<LIB>_TRANSFER_DMA` (2). It stays a setting
+because DMA needs streams and interrupts set up in CubeMX, which a library cannot
+do by itself, and the linker cannot drop it: the same call uses the one or the
+other. Every call works with either.
 
-**Blocking is a straight loop, not a job and a wait.** `<lib>_read()` checks
+**A call that waits is a straight loop, not a job and a wait.** `<lib>_read()` checks
 its arguments, takes the mutex, moves the data in as few transfers as the chip
 allows (one read command for a whole spif read, 32 KB at a time on ee24) and
 gives the mutex back. A write sends a page and waits for the chip, page after
@@ -426,17 +427,16 @@ osal's first function: the RTOS's own yield, which gives the threads of the
 same priority a turn at a cost of microseconds, where a pause would add half a
 tick to every piece. Never yield to wait on hardware: a high priority thread
 yielding through a minute long erase starves every thread below it. The
-question itself is a private function both modes share (`<lib>_stored()`,
+question itself is a private function both kinds share (`<lib>_stored()`,
 `<lib>_done()`, `<lib>_moved()`), so a job and a loop ask the chip the same
 way.
 
-**What both modes share is written once:** `<lib>_check()` (handle, then busy
-in non-blocking, then range), `<lib>_lock()` (the mutex and its two errors),
-sending one page, asking the chip once, and on spif the erase plan,
-`spif_plan()`, which turns a sector, block or chip erase into the erases this
-chip needs. Everything else is under the mode's `#if`.
+**What both kinds share is written once:** `<lib>_check()` (handle, then busy,
+then range), `<lib>_lock()` (the mutex and its two errors), sending one page,
+asking the chip once, and on spif the erase plan, `spif_plan()`, which turns a
+sector, block or chip erase into the erases this chip needs.
 
-**Non-blocking, every call that can take long is a job.** The `_nb` call
+**Every call that can take long has a job form.** The `_nb` call
 checks its arguments, takes the mutex, does the first step and returns with
 `<LIB>_ERR_NONE` ("started"), or with the error that stopped it. Nothing that
 moves data or waits for the chip blocks for longer than one step:
@@ -456,19 +456,13 @@ calls of a few bytes, a unique ID, block with no `_nb` form.
 
 The plain name is the call that waits, because it is what simple code wants
 and what the HAL and every older version did: `HAL_I2C_Mem_Write()` waits too.
-It exists in both modes, so a port or simple code builds either way.
-Non-blocking it is one line, `return <lib>_wait_started(handle,
-<lib>_read_nb(...));`, and the private `<lib>_wait_started()` calls
-`<lib>_process()` until it no longer says `<LIB>_ERR_BUSY`, but only when the
-`_nb` call returned `<LIB>_ERR_NONE`. A call refused with `<LIB>_ERR_BUSY`
-started nothing, and waiting would finish the job that was already running and
-report its result as this call's. Between its questions it calls
-`osal_pause()` while the chip or the DMA has the job, so with an RTOS the other
-threads run and without one the next step comes at once, and `osal_yield()`
-between the pieces of a read by polling, which a pause would only slow down. Without that pair, `start; use the data` compiles,
-returns `<LIB>_ERR_NONE` and reads a buffer that is not filled yet, a bug with
-no symptom but wrong data. A port to another library, such as littlefs, calls
-the ones that wait, and its test fake has only those, so a port that used a
+It never goes through the job engine, so it touches no job field, and
+`process()` still tells how the last job ended. A call made while a job runs is
+refused with `<LIB>_ERR_BUSY`, and that job goes on. A `_nb` call on its own,
+`start; use the data`, compiles, returns `<LIB>_ERR_NONE` and reads a buffer that
+is not filled yet, a bug with no symptom but wrong data, so the plain name is
+never the one that only starts. A port to another library, such as littlefs,
+calls the ones that wait, and its test fake has only those, so a port that used a
 `_nb` call would not link. In the header and the `.c` the calls that wait come
 first, then the `_nb` ones, then `process()`.
 
@@ -477,8 +471,14 @@ first, then the `_nb` ones, then `process()`.
 at once: it reads the next piece by polling, or asks the chip or the HAL once
 whether the piece under way is done and starts the next. It never sleeps. It
 returns `<LIB>_ERR_BUSY` while the job runs, then how the job ended, and asked
-again it says the same until the next job starts. A state machine reads one
-value:
+again it says the same until the next job starts. The call that ends the job
+returns its own result, not the one kept in the handle: the mutex is free by
+then, and another thread's job may have put its own there. Where the calls that
+wait run through the same engine, as in modbus-master and lora, the job is marked
+`waited`, and `process()` tells of the unmarked ones only. lora had no such mark,
+and told of another thread's `lora_send()` as its own, so a message nobody had
+answered counted as delivered. A state machine reads
+one value:
 
 ```c
 case STATE_SAVING:
@@ -522,7 +522,8 @@ one.
 A `_nb` call refused at once stores its result too, so `process()` reports
 it. Any other call on the handle during a job returns
 `<LIB>_ERR_BUSY` with no traffic. The mutex is held from the call that starts
-a job until it ends, so `process()` comes from the thread that started it. The handle carries the job: `job_state`, `job_result`,
+a job until it ends, so `process()` comes from the thread that started it.
+The handle carries the job: `job_state`, `job_result`,
 `job_data`, `job_len`, `job_done`, `job_address`, `job_step`, `job_start`,
 `job_timeout`, and whatever else the device needs.
 
@@ -530,7 +531,7 @@ a job until it ends, so `process()` comes from the thread that started it. The h
 the helpers that start and follow a DMA transfer, the job states that exist
 only with DMA (a page on its way out), and any check that can only be true with
 DMA. What only polling needs, the piece reader, sits in the `#else`. A field or
-helper both modes use stays unguarded. The polling object must reference no
+helper both transfers use stays unguarded. The polling object must reference no
 DMA function of the HAL at all; check it with `nm -u`.
 
 **Times live in the configuration file, never in an argument.** No function
@@ -550,22 +551,23 @@ I2C memory transfer, so I2C is set up again with `HAL_I2C_DeInit()` and
 header, as above, so the configuration file a user already has, whose `USER
 CODE` part the installer keeps, still builds after an update.
 
-**The tests build once for each `<LIB>_MODE` and `<LIB>_TRANSFER`, with an
-RTOS and without one**, plus once with every time `HAL_MAX_DELAY`, and once
-more for any setting that changes which code runs, such as a piece size big
-enough to show a time scaled by size. The fake HAL ends a DMA transfer once
-the test clock passes its end, a `tearDown()` checks that no chip is left
-selected, no DMA left running and no mutex left held, and a test follows a job
-by hand with `process()`. Where a test only needs the job over, a
-`finish_job()` helper in the test loops on `process()` with `osal_pause()`, as
-simple code would. The helpers the tests read
-and write through use the calls that wait, as a user would, and three tests
-pin those down: they return with the job ended and the mutex free, a refused
-one leaves a running `_nb` job alone, and one refused at once says why. A test
-of what only a job does sits in `#if USES_JOBS`, and a `job_running()` helper
-that answers false without jobs lets the rest run in every build. One CMake
-function, `<lib>_suite(name settings...)`, makes each build from its `-D`
-settings.
+**The tests build once for each `<LIB>_TRANSFER`, with an RTOS and without
+one**, plus once with every time `HAL_MAX_DELAY`, and once more for any setting
+that changes which code runs, such as a piece size big enough to show a time
+scaled by size. The fake HAL ends a DMA transfer once the test clock passes its
+end, and a `tearDown()` checks that no chip is left selected, no DMA left running
+and no mutex left held.
+
+**Each build runs its tests twice, with the calls that wait and as jobs**, since
+the two are separate code and each has to pass. The helpers the tests read and
+write through, `read_all()` and `write_all()`, make the plain call, or the `_nb`
+one and then `finish_job()`, which loops on `process()` with `osal_pause()` as
+simple code would. A `through_jobs` flag picks, and `main()` runs the list once
+each way. After that come the tests of what only a job does, following it by hand
+with `process()`, and three that pin the plain calls down: they return with the
+work done and the mutex free, a refused one leaves a running job alone, and one
+refused at once says why. One CMake function, `<lib>_suite(name settings...)`,
+makes each build from its `-D` settings.
 
 **Compile it once against ST's own HAL before a push**, for an old family, a new
 one and one with a cache: STM32F0, H5 and H7. A stub has only what its author knew
