@@ -419,6 +419,14 @@ gives the mutex back. A write sends a page and waits for the chip, page after
 page. The waits are two small private loops, `<lib>_until_stored()` or
 `<lib>_until_done()` for the chip and `<lib>_until_moved()` for the DMA. Each
 calls `osal_pause()` and then asks once, until the answer is no longer busy.
+Where the DMA is done in a fraction of a tick, `<lib>_until_moved()` sleeps in
+`osal_sem_take(&handle->priv.moved, 1U)` instead, with an RTOS only, and the
+user calls `<lib>_irq()` from the HAL's callbacks to give it: spif's 64 KB write
+went from 512 to 255 ms. One tick at most, so it works without that call too.
+Never a busy wait, however short: the other threads need the CPU.
+By polling, receive over SPI with `HAL_SPI_TransmitReceive()`: on an H5, H7 or
+U5 `HAL_SPI_Receive()` lets the clock run on, and loses data when another
+thread takes the CPU.
 `osal_pause()` sleeps one tick with an RTOS, so threads of every priority run,
 and does nothing without one; a library never writes its own, and never polls
 with `osal_delay_ms()`, which would sleep bare metal too. Between the pieces
